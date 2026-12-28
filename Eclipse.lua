@@ -113,9 +113,12 @@ local function easeIO(t)
     return 1 - u * u * u / 2
 end
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+-- rest: with nothing moving, the interface is only refreshed a few times per second
+local Q = { on = true, till = 0, beat = 0, seen = 0, cost = 0, mx = 0, my = 0, over = false }
 -- eases a value towards its target; the second result tells whether it is still moving
 local function approach(v, target, dt, rate)
     if v == target then return v, false end
+    Q.on = true
     v = v + (target - v) * (1 - exp(-rate * dt))
     if abs(v - target) < 0.004 then v = target end
     return v, true
@@ -124,6 +127,7 @@ end
 local function spring(x, eps) return { x = x, v = 0, e = eps or 0.002 } end
 local function pull(s, target, w, z, dt)
     if s.x == target and s.v == 0 then return false end
+    Q.on = true
     local d, v = s.x - target, s.v
     if z >= 1 then
         local c, e = v + w * d, exp(-w * dt)
@@ -484,7 +488,7 @@ local cap, pop, edit, listen = nil, nil, nil, nil     -- drag, popover, text edi
 local toasts, hotkeys, binds = {}, {}, {}
 local full, saveAt, now = true, nil, tick()
 local tabT = 9
-local stats = { fps = 60, start = tick() }
+local stats = { fps = 60, ms = 0, start = tick() }
 
 local SC = {}
 for _, n in ipairs({ "glow", "base", "light", "moons", "bead", "rail", "head", "bar", "pop", "tip", "keys", "intro" }) do SC[n] = newScope() end
@@ -693,7 +697,7 @@ end
 local function set(w, v, silent)
     if w.value == v then return end
     w.value = v
-    w.dirty = true
+    w.dirty, Q.on = true, true
     changed()
     if not silent then fire(w.cb, v) end
 end
@@ -1508,7 +1512,7 @@ function drawHead(dt, live)
     local a
     State.minHot = hot
     minHv, a = approach(minHv, hot and 1 or 0, dt, 16)
-    if titleT < 1 then titleT = min(1, titleT + dt / 0.26); a = true end
+    if titleT < 1 then titleT = min(1, titleT + dt / 0.26); a, Q.on = true, true end
     if not (full or a) then return end
     local e = easeOut(titleT)
     begin(SC.head, 1400)
@@ -1625,6 +1629,7 @@ function drawContent(dt, live)
         end
         for i, w in ipairs(sec.items[sec.page + 1]) do
             local awake = w:tick(dt, w == hotW)
+            if awake and not w.still then Q.on = true end
             local z0 = z
             z = z + (w.zs or 60)
             if full or awake or w.dirty then
@@ -1992,7 +1997,7 @@ function pollKeys(active)
             elseif k.mode == "toggle" then if p and not was then v = not v end
             else v = p and not was end
             bindWas[k] = p
-            if v ~= k.value then k.value = v; k.host.dirty = true end
+            if v ~= k.value then k.value = v; k.host.dirty, Q.on = true, true end
         end
     end
     local tab = tabs[State.tab]
@@ -2014,7 +2019,10 @@ function step()
     local dt = clamp(now - last, 0.0005, 0.05)
     last = now
     frames = frames + 1
-    if now - fpsAt >= 0.5 then stats.fps = frames / (now - fpsAt); frames, fpsAt = 0, now end
+    if now - fpsAt >= 0.5 then
+        stats.fps, stats.ms = frames / (now - fpsAt), Q.cost / frames * 1000
+        frames, fpsAt, Q.cost = 0, now, 0
+    end
     if now >= vpAt then
         vpAt = now + 0.5
         local v = workspace.CurrentCamera.ViewportSize
@@ -2035,13 +2043,31 @@ function step()
     local d1, d2 = active and ismouse1pressed() or false, active and ismouse2pressed() or false
     if d1 and not down1 then cap = pressAny(1)
     elseif d1 and cap and cap.move then cap.move(dt)
-    elseif not d1 and down1 then local c = cap; cap = nil; if c and c.up then c.up() end end
+    elseif not d1 and down1 then local c = cap; cap = nil; if c then Q.on = true; if c.up then c.up() end end end
     if d2 and not down2 then if State.m >= 1 and State.open then pressAny(2) end end
     down1, down2 = d1, d2
     pollKeys(active)
     if not alive then return end
     OX, OY = State.winX, State.winY
     ux, uy = (mx - OX) / S, (my - OY) / S
+
+    -- keep the mouse away from the game while it is over the interface
+    local overUI = CFG.Block and active and (edit ~= nil or cap ~= nil or pop ~= nil or (State.m >= 1 and inside(ux, uy, 0, 0, WIN_W, WIN_H)))
+    if sent ~= overUI and type(setrobloxinput) == "function" then sent = overUI; pcall(setrobloxinput, not overUI) end
+
+    -- full speed while something moves or the mouse is on the interface; otherwise it rests.
+    -- input is read on every frame either way, so waking up takes no time
+    local over = (State.m > 0 and inside(ux, uy, -140, -20, WIN_W + 160, WIN_H + 40)) or (State.m < 1 and max(abs(mx - State.orbX), abs(my - State.orbY)) < 100 * S)
+    local moved = (mx ~= Q.mx or my ~= Q.my) and (over or Q.over)
+    Q.mx, Q.my, Q.over = mx, my, over
+    if full or moved or cap or pop or edit or listen or #toasts > 0 or State.m ~= (State.open and 1 or 0) or orbPulse < 1 then Q.till = now + 0.5
+    elseif Q.on then Q.till = max(Q.till, now + 0.1) end
+    Q.on = false
+    if not (intro or (active and now < Q.till)) then
+        if now < Q.beat then return end
+        dt = clamp(now - Q.seen, 0.0005, 0.05)
+    end
+    Q.seen, Q.beat = now, now + (not active and 0.1 or (stats.fps < 50 and 0.08 or 0.033))
 
     -- intro: the moon crosses the sun, totality, and the window opens
     if intro then
@@ -2126,14 +2152,11 @@ function step()
         if pop then drop(SC.pop); pop = nil end
         local tab = tabs[State.tab]
         if tab then for _, sec in ipairs(tab.secs) do hide(sec.sc); for _, w in ipairs(sec.items[sec.page + 1]) do hide(w.sc); w.hv = 0 end end end
-        full = true
-    end
+        full = false
+    else full = false end
     drawHotkeys(dt)
     if #toasts > 0 then drawToasts(dt) end
 
-    -- keep the mouse away from the game while it is over the interface
-    local overUI = CFG.Block and active and (edit ~= nil or cap ~= nil or pop ~= nil or (m >= 1 and inside(ux, uy, 0, 0, WIN_W, WIN_H)))
-    if sent ~= overUI and type(setrobloxinput) == "function" then sent = overUI; pcall(setrobloxinput, not overUI) end
     if saveAt and now > saveAt and not cap then save() end
 end
 end
@@ -2219,7 +2242,9 @@ local failed = 0
 mine = function()
     if not alive then return end
     busy = true
+    local t0 = os.clock()
     local ok, e = pcall(step)
+    Q.cost = Q.cost + os.clock() - t0
     busy = false
     if dying then return Eclipse.Unload() end
     if ok then failed = 0 return end

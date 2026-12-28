@@ -32,7 +32,7 @@ local Players = game:GetService("Players")
 Eclipse.AddTab("Home", function(tab)
     local live = tab:Section("Session", "Full")
     live:Stats({
-        { "Frames", function() return string.format("%.0f", Eclipse.Stats.fps) end },
+        { "Script FPS", function() return string.format("%.0f", Eclipse.Stats.fps) end },
         { "Ping (ms)", function() return string.format("%.0f", GetPingValue()) end },
         { "Players", function() return #Players:GetPlayers() end },
         { "Time", function()
@@ -40,7 +40,7 @@ Eclipse.AddTab("Home", function(tab)
             return string.format("%d:%02d", math.floor(s / 60), s % 60)
         end },
     })
-    live:Graph("Interface frames per second", function() return Eclipse.Stats.fps end, { top = 90, height = 132 })
+    live:Graph("Script engine frames per second", function() return Eclipse.Stats.fps end, { top = 90, height = 132 })
 
     local a = tab:Section("Notifications", "Left")
     a:Button("Show a notification", function()

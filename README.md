@@ -6,7 +6,7 @@ A solar eclipse themed interface library for [Matcha](https://huoadf.github.io/m
 
 - **Its own window.** Drag it, resize it and minimize it into a floating eclipse. It remembers its position, theme and values.
 - **Same API as Matcha's `UI.*`.** If you know [ui-binding](https://huoadf.github.io/matcha-docs/ui-binding/), you already know this one: write `Eclipse` instead of `UI`.
-- **Light.** Only what changes is redrawn: about 0.2 to 0.6 ms per frame, measured in Matcha at 144 fps.
+- **Light.** It rests while nothing moves and wakes up in the same frame you touch it: about 0.06 ms per frame at rest, measured in Matcha at 144 fps.
 - **One file.** Textures and 29 icons are included, so nothing else is downloaded.
 
 ![Minimizing the window](images/minimize.gif)
@@ -140,6 +140,24 @@ Every control returns an object with `:GetValue()` and `:SetValue(value)`. Some 
 - Minimized, click the eclipse to open it or throw it to any edge. Each moon in orbit is an active toggle.
 - Click a key to change it, then press the new one (Esc clears it). Right click it to choose its mode.
 - Matcha has no mouse wheel: scroll long tabs by dragging the background or with Page Up and Page Down.
+
+## Keep your script fast
+
+Matcha runs all your scripts in the same engine, so a slow loop anywhere also slows down the interface. `Eclipse.Stats.fps` is the speed of that engine, not the FPS of the game, and `Eclipse.Stats.ms` is the average time the interface itself takes per frame.
+
+If the first number drops and the second one stays low, look at your own loops:
+
+- **Store things by `player.UserId`, never by the player object.** `GetPlayers()` returns new objects on every call, so `cache[player]` never finds the previous entry. A script that keeps its drawings that way creates new ones on every frame until the engine crawls.
+- **Look things up a few times per second, not on every frame.** Keep the results of `GetPlayers`, `FindFirstChild` and `GetAttribute`, and on every frame only read positions and move your drawings.
+- **Connect each loop once.** Running a script again does not stop the loops it started before.
+
+```lua
+local drawings = {}
+for _, player in ipairs(game:GetService("Players"):GetPlayers()) do
+    local id = player.UserId
+    drawings[id] = drawings[id] or Drawing.new("Square")   -- created once per player
+end
+```
 
 ## Good to know
 
